@@ -1,16 +1,17 @@
-#include "config.h"
-
 #include <astia/api/syscalls.h>
+
+#include "config.h"
+#include <sys/stat.h>
 
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #define MOUNTD_CONFIG_DIR "/etc/mountd"
 #define MOUNTD_STAGING "/tmp/mountd/root"
+#define MOUNTD_MODULE_DIR "/mod"
 
 static void log_message(const char* format, ...) {
     va_list arguments;
@@ -67,6 +68,7 @@ static int make_directory(const char* path, unsigned mode, unsigned uid, unsigne
 
         if (mkdir(prefix, 0755) != 0 && errno != EEXIST) {
             log_errno("cannot create", prefix);
+
             *cursor = '/';
 
             return -1;
@@ -93,8 +95,65 @@ static int make_directory(const char* path, unsigned mode, unsigned uid, unsigne
     return 0;
 }
 
+/* The module that registers a filesystem type is named after it: ext4.km
+ * registers "ext4".  Ask the published modules first, so a repeated mount
+ * failure cannot run an entrypoint twice. */
+static int filesystem_loaded(const char* type) {
+    char name[ASTIA_MODULE_NAME_MAX];
+
+    if (snprintf(name, sizeof name, "%s.km", type) >= (int) sizeof name)
+        return 0;
+
+    astia_module_record    records[ASTIA_MODULE_LIST_MAX];
+    astia_module_list_info info;
+
+    memset(&info, 0, sizeof info);
+
+    if (astia_modls(records, ASTIA_MODULE_LIST_MAX, &info) < 0)
+        return 0;
+
+    for (uint32_t index = 0; index < info.count && index < ASTIA_MODULE_LIST_MAX;
+         ++index) {
+        if (strcmp(records[index].name, name) == 0)
+            return 1;
+    }
+
+    return 0;
+}
+
+static int load_filesystem(const char* type) {
+    if (filesystem_loaded(type))
+        return -EEXIST;
+
+    char path[sizeof MOUNTD_MODULE_DIR + ASTIA_MODULE_NAME_MAX];
+
+    if (snprintf(path, sizeof path, "%s/%s.km", MOUNTD_MODULE_DIR, type) >=
+        (int) sizeof path)
+        return -ENAMETOOLONG;
+
+    astia_module_id id;
+
+    memset(&id, 0, sizeof id);
+
+    const long rc = astia_modopen(path, 0, &id);
+    if (rc < 0) {
+        log_message("cannot load %s: %s", path, strerror((int) -rc));
+
+        return (int) rc;
+    }
+
+    log_message("loaded %s for type %s", path, type);
+
+    return 0;
+}
+
 static int do_mount(const char* type, const char* target, const char* source) {
-    const long rc = astia_mount(type, target, *source != '\0' ? source : NULL);
+    long rc = astia_mount(type, target, *source != '\0' ? source : NULL);
+
+    /* An unknown filesystem type is the one failure the mount path can fix
+     * itself: the module that registers the type is named after it. */
+    if (rc == -ENODEV && load_filesystem(type) == 0)
+        rc = astia_mount(type, target, *source != '\0' ? source : NULL);
 
     if (rc < 0) {
         log_message("cannot mount %s on %s: %s", type, target, strerror((int) -rc));
@@ -195,10 +254,11 @@ int main(int argc, char** argv) {
     }
 
     static char names[MOUNTD_MAX_MOUNTS][MOUNTD_NAME_MAX];
+
     static struct mount_entry entries[MOUNTD_MAX_MOUNTS];
 
-    int  count   = 0;
-    int  missing = 0;
+    int  count      = 0;
+    int  missing    = 0;
     char error[256] = {0};
 
     if (mountd_collect(directory, names, MOUNTD_MAX_MOUNTS, &count, &missing, error,
@@ -238,6 +298,7 @@ int main(int argc, char** argv) {
         }
 
         strcpy(entry.name, names[index]);
+
         entries[parsed++] = entry;
     }
 
@@ -249,8 +310,9 @@ int main(int argc, char** argv) {
 
         const struct mount_entry root = entries[index];
 
-        for (int move = index; move > 0; --move)
+        for (int move = index; move > 0; --move) {
             entries[move] = entries[move - 1];
+        }
 
         entries[0] = root;
 
