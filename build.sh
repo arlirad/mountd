@@ -24,6 +24,12 @@ case "$arch" in
         base_flag="-Wl,--image-base=${ASTIA_IMAGE_BASE:-0x50000000}"
         builtins_name=libclang_rt.builtins-aarch64.a
         ;;
+    i686)
+        target=${ASTIA_TARGET:-i686-linux-gnu}
+        arch_flags=${ASTIA_ARCH_CFLAGS:--mstackrealign}
+        base_flag="-Wl,--image-base=${ASTIA_IMAGE_BASE:-0x08048000}"
+        builtins_name=libclang_rt.builtins-i386.a
+        ;;
     *)
         echo "mountd: unknown ASTIA_ARCH '$arch'" >&2
         exit 1
