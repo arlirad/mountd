@@ -1,6 +1,7 @@
 #include <astia/api/syscalls.h>
 
 #include "config.h"
+#include "provider.h"
 #include <sys/stat.h>
 
 #include <errno.h>
@@ -125,11 +126,15 @@ static int load_filesystem(const char* type) {
     if (filesystem_loaded(type))
         return -EEXIST;
 
-    char path[sizeof MOUNTD_MODULE_DIR + ASTIA_MODULE_NAME_MAX];
+    char path[MOUNTD_PATH_MAX];
 
-    if (snprintf(path, sizeof path, "%s/%s.km", MOUNTD_MODULE_DIR, type) >=
-        (int) sizeof path)
-        return -ENAMETOOLONG;
+    /* A manifest can map a type to a file that is not named after it; fall
+     * back to the convention when no manifest provides the capability. */
+    if (provider_path(MOUNTD_MODULE_DIR, type, path, sizeof path) != 0) {
+        if (snprintf(path, sizeof path, "%s/%s.km", MOUNTD_MODULE_DIR, type) >=
+            (int) sizeof path)
+            return -ENAMETOOLONG;
+    }
 
     astia_module_id id;
 
