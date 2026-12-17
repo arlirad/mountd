@@ -5,6 +5,20 @@
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+astiautils=${ASTIAUTILS_DIR:-}
+if [ -z "$astiautils" ]; then
+    for candidate in "$root/../utils/astiautils" "$root/../astia/utils/astiautils"; do
+        if [ -f "$candidate/src/yaml.c" ]; then
+            astiautils=$candidate
+
+            break
+        fi
+    done
+fi
+if [ -z "$astiautils" ] || [ ! -f "$astiautils/src/yaml.c" ]; then
+    echo "ASTIAUTILS_DIR must name an astiautils checkout with the YAML parser" >&2
+    exit 2
+fi
 sysroot=${ASTIA_SYSROOT:-/tmp/astia-zsh-build/sysroot}
 crt0=${ASTIA_CRT0:-$sysroot/lib/crt0.o}
 clang=${CLANG:-clang}
@@ -45,16 +59,21 @@ if [ -z "$builtins" ] && [ "$arch" = aarch64 ]; then
     builtins=$(aarch64-linux-gnu-gcc -print-libgcc-file-name)
 fi
 
-includes="-isystem $resource_dir/include -isystem $sysroot/lib/include -isystem $sysroot/include"
+includes="-isystem $resource_dir/include -isystem $sysroot/lib/include -isystem $sysroot/include -I$astiautils/include"
 
 mkdir -p "$out/obj" "$out/bin"
 
-for source in config.c mountd.c; do
+for source in config.c mountd.c provider.c; do
     $clang --target="$target" -ffreestanding -fno-builtin -fno-pic -fno-pie \
         -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
         -nostdinc $includes -I"$root" \
         -c "$root/$source" -o "$out/obj/${source%.c}.o"
 done
+
+$clang --target="$target" -ffreestanding -fno-builtin -fno-pic -fno-pie \
+    -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
+    -nostdinc $includes \
+    -c "$astiautils/src/yaml.c" -o "$out/obj/yaml.o"
 
 $clang --target="$target" -ffreestanding -fno-builtin -fno-pic -fno-pie \
     -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags \
